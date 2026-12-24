@@ -1,10 +1,11 @@
 {
-  "name": "tunnelde-plugin-example-plugin",
+  "name": "tunnelde-plugin-quick-commands",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "license": "GPL-3.0-only",
-  "repository": "https://github.com/YOUR_OWNER/YOUR_REPOSITORY",
+  "repository": "https://github.com/TunneldeDev/Tunnelde-plugin-quick-commands",
+  "homepage": "https://github.com/TunneldeDev/Tunnelde-plugin-quick-commands",
+  "description": "Trusted frontend plugin for managing named shell commands in selected SSH terminals.",
   "scripts": {
     "init": "node scripts/init.mjs",
     "build": "node scripts/build.mjs",
@@ -17,12 +18,15 @@
   },
   "tunnelde": {
     "files": [
-      "dist",
+      "ui",
       "LICENSE"
     ]
   },
   "devDependencies": {
     "@tunnelde/plugin-sdk": "https://github.com/TunneldeDev/Tunnelde-plugin-sdk/releases/download/v1.0.0/tunnelde-plugin-sdk-1.0.0.tgz",
-    "esbuild": "0.27.0"
+    "esbuild": "0.27.0",
+    "jsdom": "31.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

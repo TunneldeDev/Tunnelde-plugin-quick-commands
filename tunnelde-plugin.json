@@ -1,30 +1,39 @@
 {
-  "id": "example-plugin",
-  "name": "Example Plugin",
+  "id": "quick-commands",
+  "name": "Quick Commands",
   "version": "1.0.0",
   "apiVersion": 1,
-  "runtime": "node",
-  "main": "dist/index.mjs",
-  "description": "A minimal independent Tunnelde plugin.",
-  "author": "YOUR_NAME",
+  "runtime": "frontend",
+  "description": "Save named shell commands and insert or run them in a chosen SSH terminal.",
+  "author": "TunneldeDev",
   "readme": "README.md",
-  "permissions": [],
   "engines": {
-    "node": ">=22"
+    "tunnelde": ">=2.12.0"
   },
-  "tags": [
-    "developer-tools"
+  "permissions": [
+    "ui.trusted",
+    "sessions.read",
+    "workspace.read",
+    "ssh.exec"
   ],
-  "commands": [
-    {
-      "id": "hello",
-      "title": "Say hello"
-    }
-  ],
+  "frontend": {
+    "entry": "ui/index.mjs",
+    "sdk": "^0.1.0"
+  },
   "views": [
     {
       "id": "main",
-      "title": "Example Plugin"
+      "title": "Quick Commands",
+      "kind": "component",
+      "location": "sidebar",
+      "styles": [
+        "index.css"
+      ]
     }
+  ],
+  "tags": [
+    "commands",
+    "developer-tools",
+    "ssh"
   ]
 }
