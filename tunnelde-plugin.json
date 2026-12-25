@@ -1,7 +1,7 @@
 {
   "id": "quick-commands",
   "name": "Quick Commands",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "apiVersion": 1,
   "runtime": "frontend",
   "description": "Save named shell commands and insert or run them in a chosen SSH terminal.",
@@ -14,6 +14,7 @@
     "ui.trusted",
     "sessions.read",
     "workspace.read",
+    "workspace.write",
     "ssh.exec"
   ],
   "frontend": {
@@ -26,6 +27,8 @@
       "title": "Quick Commands",
       "kind": "component",
       "location": "sidebar",
+      "icon": "terminal",
+      "allowFloating": true,
       "styles": [
         "index.css"
       ]

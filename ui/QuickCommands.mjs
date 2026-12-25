@@ -6,11 +6,20 @@ import {
   MAX_NAME_LENGTH,
   STORAGE_KEY,
   isCommandList,
+  migrateCommandList,
   readTargetSnapshot,
   terminalWriteData,
   uniqueId,
 } from "./model.mjs";
 import { renderQuickCommands } from "./render.mjs";
+
+function sameTerminals(left, right) {
+  return left.length === right.length && left.every((item, index) => {
+    const next = right[index];
+    return item.id === next.id && item.tabId === next.tabId && item.hostId === next.hostId &&
+      item.title === next.title && item.address === next.address && item.isActive === next.isActive;
+  });
+}
 
 export function createQuickCommands(context) {
   const React = context.sdk.react;
@@ -23,8 +32,9 @@ export function createQuickCommands(context) {
     const [storageLocked, setStorageLocked] = React.useState(true);
     const [storageError, setStorageError] = React.useState("");
     const [terminals, setTerminals] = React.useState([]);
-    const [targetsLoading, setTargetsLoading] = React.useState(false);
+    const [targetsLoading, setTargetsLoading] = React.useState(true);
     const [targetError, setTargetError] = React.useState("");
+    const [targetLoadError, setTargetLoadError] = React.useState("");
     const [selectedId, setSelectedId] = React.useState("");
     const [query, setQuery] = React.useState("");
     const [editingId, setEditingId] = React.useState(null);
@@ -32,10 +42,14 @@ export function createQuickCommands(context) {
     const [name, setName] = React.useState("");
     const [commandText, setCommandText] = React.useState("");
     const [description, setDescription] = React.useState("");
+    const [scopeHostId, setScopeHostId] = React.useState(null);
     const [formError, setFormError] = React.useState("");
     const [notice, setNotice] = React.useState("");
     const [busy, setBusy] = React.useState(false);
     const request = React.useRef(0);
+    const selectionEstablished = React.useRef(false);
+    const sending = React.useRef(false);
+    const targetSnapshotLoaded = React.useRef(false);
 
     React.useEffect(() => {
       let current = true;
@@ -51,7 +65,7 @@ export function createQuickCommands(context) {
             setCommands([]);
             setStorageLocked(false);
           } else if (isCommandList(saved)) {
-            setCommands(saved.map((item) => ({ ...item })));
+            setCommands(migrateCommandList(saved));
             setStorageLocked(false);
           } else {
             setStorageError(t.invalidStorage);
@@ -68,38 +82,85 @@ export function createQuickCommands(context) {
       };
     }, []);
 
-    const refreshTargets = React.useCallback(async (autoSelectActive = false) => {
+    const refreshTargets = React.useCallback(async (signal) => {
+      if (sending.current || signal.aborted || context.signal.aborted) return;
       const operation = ++request.current;
-      setTargetsLoading(true);
-      setTargetError("");
+      if (!targetSnapshotLoaded.current) setTargetsLoading(true);
       try {
         const next = await context.resources.run(
           (signal) => readTargetSnapshot(context.api, signal),
           {
-            signal: context.signal,
+            signal,
             timeoutMs: 12000,
           },
         );
-        if (operation !== request.current || context.signal.aborted) return;
-        setTerminals(next);
+        if (operation !== request.current || signal.aborted || context.signal.aborted) return;
+        targetSnapshotLoaded.current = true;
+        setTerminals((current) => sameTerminals(current, next) ? current : next);
+        setTargetLoadError("");
+        const initialActive = !selectionEstablished.current
+          ? next.find((item) => item.isActive)
+          : null;
+        if (initialActive) selectionEstablished.current = true;
         setSelectedId((current) => {
           if (next.some((item) => item.id === current)) return current;
-          return autoSelectActive ? (next.find((item) => item.isActive)?.id ?? "") : "";
+          return initialActive?.id ?? "";
         });
       } catch (error) {
-        if (operation === request.current && error?.name !== "AbortError") {
-          setTerminals([]);
-          setSelectedId("");
-          setTargetError(error instanceof Error ? error.message : t.unavailable);
+        if (operation === request.current && !signal.aborted && !context.signal.aborted && error?.name !== "AbortError") {
+          if (!targetSnapshotLoaded.current) {
+            setTerminals([]);
+            setSelectedId("");
+            targetSnapshotLoaded.current = true;
+          }
+          setTargetLoadError(error instanceof Error ? error.message : t.unavailable);
         }
       } finally {
-        if (operation === request.current) setTargetsLoading(false);
+        if (operation === request.current && !signal.aborted && !context.signal.aborted) {
+          setTargetsLoading(false);
+        }
       }
     }, []);
 
     React.useEffect(() => {
-      void refreshTargets(true);
+      const controller = new AbortController();
+      let pending = false;
+      let interval;
+      const refresh = async () => {
+        if (pending || controller.signal.aborted) return;
+        pending = true;
+        try {
+          await refreshTargets(controller.signal);
+        } finally {
+          pending = false;
+        }
+      };
+      const onVisible = () => {
+        if (document.visibilityState === "visible") void refresh();
+      };
+      const stop = () => {
+        controller.abort();
+        globalThis.clearInterval(interval);
+        globalThis.window?.removeEventListener("focus", refresh);
+        globalThis.document?.removeEventListener("visibilitychange", onVisible);
+      };
+      if (context.signal.aborted) return;
+      context.signal.addEventListener("abort", stop, { once: true });
+      interval = globalThis.setInterval(() => void refresh(), 2000);
+      globalThis.window?.addEventListener("focus", refresh);
+      globalThis.document?.addEventListener("visibilitychange", onVisible);
+      void refresh();
+      return () => {
+        stop();
+        context.signal.removeEventListener("abort", stop);
+      };
     }, [refreshTargets]);
+
+    function selectTarget(id) {
+      selectionEstablished.current = true;
+      setSelectedId(id);
+      setTargetError("");
+    }
 
     async function persist(next, message) {
       if (storageLocked) return false;
@@ -139,6 +200,7 @@ export function createQuickCommands(context) {
       setName(item?.name ?? "");
       setCommandText(item?.command ?? "");
       setDescription(item?.description ?? "");
+      setScopeHostId(item ? item.hostId : (terminals.find((terminal) => terminal.id === selectedId)?.hostId ?? null));
       setFormError("");
       setNotice("");
     }
@@ -149,6 +211,7 @@ export function createQuickCommands(context) {
       setName("");
       setCommandText("");
       setDescription("");
+      setScopeHostId(null);
       setFormError("");
     }
 
@@ -172,6 +235,7 @@ export function createQuickCommands(context) {
         commands.some(
           (item) =>
             item.id !== editingId &&
+            item.hostId === scopeHostId &&
             item.name.localeCompare(cleanName, undefined, { sensitivity: "accent" }) === 0,
         )
       ) {
@@ -182,6 +246,7 @@ export function createQuickCommands(context) {
         name: cleanName,
         command: commandText,
         description: description.trim(),
+        hostId: scopeHostId,
       };
       const next = editingId
         ? commands.map((existing) => (existing.id === editingId ? item : existing))
@@ -199,7 +264,7 @@ export function createQuickCommands(context) {
           (signal) =>
             context.api.call(
               "ui.confirm",
-              { message: `${t.deleteConfirm}\n\n${item.name}\n${item.command}` },
+              { message: `${t.deleteConfirm}\n\n${item.name}` },
               { signal, timeoutMs: 55000 },
             ),
           { signal: context.signal, timeoutMs: 57000 },
@@ -221,6 +286,9 @@ export function createQuickCommands(context) {
         return;
       }
       setBusy(true);
+      sending.current = true;
+      ++request.current;
+      setTargetsLoading(false);
       setTargetError("");
       try {
         const latest = await context.resources.run(
@@ -248,11 +316,12 @@ export function createQuickCommands(context) {
           { signal: context.signal, timeoutMs: 12000 },
         );
         setTerminals(latest);
+        setTargetLoadError("");
         setNotice(action === "run" ? t.ran : t.inserted);
       } catch (error) {
         setTargetError(error instanceof Error ? error.message : t.targetChanged);
-        void refreshTargets(false);
       } finally {
+        sending.current = false;
         setBusy(false);
       }
     }
@@ -267,7 +336,7 @@ export function createQuickCommands(context) {
       storageError,
       terminals,
       targetsLoading,
-      targetError,
+      targetError: targetError || targetLoadError,
       selectedId,
       query,
       editingId,
@@ -275,17 +344,19 @@ export function createQuickCommands(context) {
       name,
       commandText,
       description,
+      scopeHostId,
       formError,
       notice,
       busy,
-      setSelectedId,
+      setSelectedId: selectTarget,
       setTargetError,
       setQuery,
       setName,
       setCommandText,
       setDescription,
+      setScopeHostId,
+      hostChoices: [...new Map(terminals.map((terminal) => [terminal.hostId, terminal])).values()],
       setNotice,
-      refreshTargets,
       startEditing,
       closeEditor,
       saveCommand,

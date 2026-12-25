@@ -2,3 +2,4 @@ node_modules/
 dist/
 artifacts/
 .tmp/
+/quick-commands-debug.zip

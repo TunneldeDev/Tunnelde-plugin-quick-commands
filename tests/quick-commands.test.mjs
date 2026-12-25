@@ -4,6 +4,8 @@ import test from "node:test";
 import { URL } from "node:url";
 import {
   isCommandList,
+  initializeFloatingPresentation,
+  migrateCommandList,
   normalizeTerminalTabId,
   readTargetSnapshot,
   terminalWriteData,
@@ -57,6 +59,20 @@ test("validates bounded, unique and storage-sized persisted commands", () => {
   );
 });
 
+test("migrates saved commands to global scope and permits same names on separate hosts", () => {
+  const legacy = [{ ...command }];
+  assert.equal(isCommandList(legacy), true);
+  assert.deepEqual(migrateCommandList(legacy), [{ ...command, hostId: null }]);
+  const scoped = [
+    { ...command, hostId: "host-a" },
+    { ...command, id: "second", hostId: "host-b" },
+    { ...command, id: "global", hostId: null, name: "Deploy" },
+  ];
+  assert.equal(isCommandList(scoped), true);
+  assert.equal(isCommandList([{ ...command, hostId: "" }]), false);
+  assert.equal(isCommandList([{ ...command, hostId: "host-a" }, { ...command, id: "duplicate", hostId: "host-a" }]), false);
+});
+
 test("normalizes only terminal tab identifiers", () => {
   assert.equal(normalizeTerminalTabId("terminal:ssh-1"), "ssh-1");
   assert.equal(normalizeTerminalTabId("terminal:"), null);
@@ -95,6 +111,7 @@ test("lists only live SSH terminals and orders active targets first", () => {
       {
         id: "second",
         tabId: "terminal:second",
+        hostId: "host-second",
         title: "Second",
         address: "second.example.test",
         isActive: true,
@@ -102,6 +119,7 @@ test("lists only live SSH terminals and orders active targets first", () => {
       {
         id: "first",
         tabId: "terminal:first",
+        hostId: "host-first",
         title: "First",
         address: "first.example.test",
         isActive: false,
@@ -174,12 +192,66 @@ test("ships an installable sidebar manifest with its entry assets", async () => 
     "ui.trusted",
     "sessions.read",
     "workspace.read",
+    "workspace.write",
     "ssh.exec",
   ]);
+  assert.equal(manifest.views[0].icon, "terminal");
+  assert.equal(manifest.views[0].allowFloating, true);
   await readFile(new URL("../ui/index.mjs", import.meta.url));
   await readFile(new URL("../ui/index.css", import.meta.url));
   await readFile(new URL("../ui/model.mjs", import.meta.url));
   await readFile(new URL("../ui/QuickCommands.mjs", import.meta.url));
   await readFile(new URL("../ui/render.mjs", import.meta.url));
   await readFile(new URL("../ui/translations.mjs", import.meta.url));
+});
+
+test("defaults the panel to a floating window once and leaves later user choices alone", async () => {
+  const stored = new Map();
+  const calls = [];
+  const context = {
+    pluginId: "quick-commands",
+    signal: { aborted: false },
+    resources: { run: (work) => work(context.signal) },
+    api: {
+      async call(method, params) {
+        calls.push({ method, params });
+        if (method === "storage.get") return stored.get(params.key) ?? null;
+        if (method === "storage.set") stored.set(params.key, params.value);
+        return null;
+      },
+    },
+  };
+  await initializeFloatingPresentation(context);
+  await initializeFloatingPresentation(context);
+  assert.equal(calls.filter((call) => call.method === "workspace.panels.setPresentation").length, 1);
+  assert.deepEqual(calls.find((call) => call.method === "workspace.panels.setPresentation").params, {
+    panelId: "plugin:quick-commands:main",
+    presentation: "floating",
+  });
+});
+
+test("retries the floating presentation until the host panel is mounted", async () => {
+  const stored = new Map();
+  const calls = [];
+  let attempts = 0;
+  const context = {
+    pluginId: "quick-commands",
+    signal: { aborted: false, addEventListener() {} },
+    resources: { run: (work) => work(context.signal) },
+    api: {
+      async call(method, params) {
+        calls.push({ method, params });
+        if (method === "storage.get") return stored.get(params.key) ?? null;
+        if (method === "workspace.panels.setPresentation" && ++attempts < 3) {
+          throw new Error("panel is still mounting");
+        }
+        if (method === "storage.set") stored.set(params.key, params.value);
+        return null;
+      },
+    },
+  };
+  await initializeFloatingPresentation(context);
+  assert.equal(attempts, 3);
+  assert.equal(stored.get("presentation.floating-default.v1"), true);
+  assert.equal(calls.filter((call) => call.method === "workspace.panels.setPresentation").length, 3);
 });

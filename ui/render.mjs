@@ -7,398 +7,205 @@ import {
 
 export function renderQuickCommands(props) {
   const {
-    React,
-    components,
-    t,
-    commands,
-    loading,
-    storageLocked,
-    storageError,
-    terminals,
-    targetsLoading,
-    targetError,
-    selectedId,
-    query,
-    editingId,
-    formOpen,
-    name,
-    commandText,
-    description,
-    formError,
-    notice,
-    busy,
-    setSelectedId,
-    setTargetError,
-    setQuery,
-    setName,
-    setCommandText,
-    setDescription,
-    setNotice,
-    refreshTargets,
-    startEditing,
-    closeEditor,
-    saveCommand,
-    removeCommand,
-    sendCommand,
+    React, components, t, commands, loading, storageLocked, storageError,
+    terminals, targetsLoading, targetError, selectedId, query, editingId,
+    formOpen, name, commandText, description, scopeHostId, formError, notice, busy,
+    setSelectedId, setTargetError, setQuery, setName, setCommandText,
+    setDescription, setScopeHostId, setNotice, hostChoices, startEditing,
+    closeEditor, saveCommand, removeCommand, sendCommand,
   } = props;
-  const { Button, Field, Input, Textarea, IconButton, EmptyState } = components;
+  const { Button, IconButton, Input, Textarea } = components;
+  const h = React.createElement;
   const selected = terminals.find((item) => item.id === selectedId);
+  const hostName = (id) => hostChoices.find((host) => host.hostId === id)?.title ?? t.disconnectedHost;
   const visible = commands.filter((item) =>
-    `${item.name} ${item.command} ${item.description}`
-      .toLocaleLowerCase()
-      .includes(query.trim().toLocaleLowerCase()),
+    (item.hostId === null || item.hostId === selected?.hostId) &&
+    [item.name, item.description].join(" ").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
   const inputId = React.useId();
-  const editorId = React.useId();
-  const descriptionId = React.useId();
-  const panelStyle = {
-    display: "flex",
-    flexDirection: "column",
-    flex: 1,
-    minHeight: 0,
-    minWidth: 0,
-  };
-  return React.createElement(
+  const searchId = React.useId();
+  const editorHeadingId = React.useId();
+  const icon = (paths) => h(
+    "svg",
+    { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+    ...paths.map((d, key) => h("path", { d, key })),
+  );
+
+  return h(
     "main",
-    { className: "qc", style: panelStyle, "aria-label": "Quick Commands" },
-    React.createElement(
-      "header",
-      { className: "qc__header" },
-      React.createElement("span", { className: "qc__eyebrow" }, t.eyebrow),
-      React.createElement(
-        "h1",
-        { className: "qc__title" },
-        "Quick Commands",
-        React.createElement("span", { className: "qc__title-mark", "aria-hidden": true }, "+"),
-      ),
-      React.createElement("p", { className: "qc__subtitle" }, t.subtitle),
-    ),
-    React.createElement(
+    { className: "qc", "aria-label": "Quick Commands" },
+    h(
       "section",
       { className: "qc__target", "aria-label": t.target },
-      React.createElement(
-        "div",
-        { className: "qc__section-heading" },
-        React.createElement("span", { className: "qc__section-index" }, "01"),
-        React.createElement(
-          "label",
-          { className: "qc__section-label", htmlFor: inputId },
-          t.target,
-        ),
-        React.createElement("span", { className: "qc__live-dot", "aria-hidden": true }),
-      ),
-      React.createElement(
+      h("label", { className: "qc__label", htmlFor: inputId }, t.target),
+      h(
         "select",
         {
-          id: inputId,
-          className: "qc__select",
-          value: selectedId,
-          disabled: targetsLoading || busy || terminals.length === 0,
+          id: inputId, className: "qc__select", value: selectedId,
+          disabled: busy || terminals.length === 0,
+          "aria-busy": targetsLoading,
           onChange: (event) => {
             setSelectedId(event.target.value);
             setTargetError("");
           },
         },
-        React.createElement("option", { value: "" }, targetsLoading ? "…" : t.chooseTarget),
-        ...terminals.map((terminal) =>
-          React.createElement(
-            "option",
-            { key: terminal.id, value: terminal.id },
-            `${terminal.isActive ? `● ${t.active} · ` : ""}${terminal.title} · ${terminal.address}`,
-          ),
-        ),
+        h("option", { value: "" }, targetsLoading && !terminals.length ? t.loading : t.chooseTarget),
+        ...terminals.map((terminal) => h(
+          "option",
+          { key: terminal.id, value: terminal.id },
+          [terminal.title, terminal.address, ...(terminal.isActive ? [t.active] : [])].join(" · "),
+        )),
       ),
-      React.createElement(
-        "div",
-        { className: "qc__target-footer" },
-        React.createElement(
-          "span",
-          {
-            className: selected ? "qc__target-state qc__target-state--ready" : "qc__target-state",
-          },
-          selected
-            ? `${t.connected}${selected.isActive ? ` · ${t.active}` : ""}`
-            : terminals.length
-              ? ""
-              : t.unavailable,
-        ),
-        React.createElement(
-          "button",
-          {
-            type: "button",
-            className: "qc__text-button",
-            onClick: () => {
-              void refreshTargets(false);
-            },
-            disabled: targetsLoading || busy,
-          },
-          t.refresh,
-        ),
-      ),
-      targetError
-        ? React.createElement("p", { className: "qc__alert", role: "alert" }, targetError)
+      !targetsLoading && !terminals.length && !targetError
+        ? h("p", { className: "qc__hint", role: "status" }, t.unavailable)
         : null,
+      targetError ? h("p", { className: "qc__alert", role: "alert" }, targetError) : null,
     ),
-    storageError
-      ? React.createElement("div", { className: "qc__alert", role: "alert" }, storageError)
-      : null,
-    React.createElement(
+    storageError ? h("p", { className: "qc__alert", role: "alert" }, storageError) : null,
+    h(
       "div",
       { className: "qc__library-head" },
-      React.createElement(
-        "div",
-        null,
-        React.createElement(
-          "div",
-          { className: "qc__section-heading" },
-          React.createElement("span", { className: "qc__section-index" }, "02"),
-          React.createElement("span", { className: "qc__section-label" }, t.commands),
-        ),
-        React.createElement(
-          "span",
-          { className: "qc__count" },
-          t.count.replace("{{count}}", String(commands.length)),
-        ),
-      ),
-      React.createElement(
-        Button,
-        {
-          size: "sm",
-          variant: "secondary",
-          onClick: () => startEditing(),
-          disabled: loading || storageLocked || busy || commands.length >= MAX_COMMANDS,
-        },
-        `+ ${t.addSuffix}`,
-      ),
+      h("h2", { className: "qc__section-title" }, t.commands),
+      h(Button, {
+        type: "button", size: "sm", variant: "ghost", className: "qc__button",
+        onClick: () => startEditing(),
+        disabled: loading || storageLocked || busy || commands.length >= MAX_COMMANDS,
+      }, "+ " + t.addSuffix),
     ),
-    React.createElement(
-      Field,
-      { label: t.search, htmlFor: editorId, className: "qc__search-field" },
-      React.createElement(Input, {
-        id: editorId,
-        value: query,
-        onChange: (event) => setQuery(event.target.value),
-        placeholder: t.search,
-        "aria-label": t.search,
-      }),
-    ),
+    h(Input, {
+      id: searchId, className: "qc__search", type: "search", value: query,
+      onChange: (event) => setQuery(event.target.value),
+      placeholder: t.search, "aria-label": t.search,
+    }),
     loading
-      ? React.createElement("div", { className: "qc__loading", role: "status" }, "···")
-      : commands.length === 0 && !formOpen
-        ? React.createElement(EmptyState, { title: t.empty, body: t.emptyHint })
-        : visible.length === 0 && !formOpen
-          ? React.createElement(EmptyState, { title: t.noResults })
-          : React.createElement(
-              "div",
-              {
-                className: "qc__list",
-                role: "list",
-                "aria-label": t.count.replace("{{count}}", String(commands.length)),
-              },
-              ...visible.map((item, index) =>
-                React.createElement(
-                  "article",
-                  {
-                    className: "qc__command",
-                    role: "listitem",
-                    key: item.id,
-                    style: { "--qc-order": index },
-                  },
-                  React.createElement(
-                    "div",
-                    { className: "qc__command-top" },
-                    React.createElement(
-                      "span",
-                      { className: "qc__command-index" },
-                      String(index + 1).padStart(2, "0"),
-                    ),
-                    React.createElement(
-                      "div",
-                      { className: "qc__command-main" },
-                      React.createElement("h2", { className: "qc__command-name" }, item.name),
-                      item.description
-                        ? React.createElement(
-                            "p",
-                            { className: "qc__command-description" },
-                            item.description,
-                          )
-                        : null,
-                    ),
-                    React.createElement(
-                      "div",
-                      { className: "qc__icon-actions" },
-                      React.createElement(
-                        IconButton,
-                        {
-                          label: t.edit,
-                          size: "sm",
-                          onClick: () => startEditing(item),
-                          disabled: busy || storageLocked,
-                          "aria-label": t.edit,
-                        },
-                        "✎",
-                      ),
-                      React.createElement(
-                        IconButton,
-                        {
-                          label: t.remove,
-                          size: "sm",
-                          danger: true,
-                          onClick: () => {
-                            void removeCommand(item);
-                          },
-                          disabled: busy || storageLocked,
-                          "aria-label": t.remove,
-                        },
-                        "×",
-                      ),
-                    ),
+      ? h("p", { className: "qc__empty", role: "status" }, t.loading)
+      : visible.length === 0
+        ? h("p", { className: "qc__empty" }, commands.length === 0 ? t.empty : t.noResults)
+        : h(
+            "div",
+            { className: "qc__list", role: "list", "aria-label": t.commands },
+            ...visible.map((item) => h(
+              "article",
+              { className: "qc__command", role: "listitem", key: item.id },
+              h(
+                "div",
+                { className: "qc__command-top" },
+                h(
+                  "div",
+                  { className: "qc__command-main" },
+                  h("div", { className: "qc__name-line" },
+                    h("h3", { className: "qc__command-name" }, item.name),
+                    h("span", { className: "qc__scope-chip" }, item.hostId === null ? t.global : hostName(item.hostId)),
                   ),
-                  React.createElement("code", { className: "qc__command-code" }, item.command),
-                  React.createElement(
-                    "div",
-                    { className: "qc__command-actions" },
-                    React.createElement(
-                      Button,
-                      {
-                        size: "sm",
-                        variant: "ghost",
-                        onClick: () => void sendCommand(item, "insert"),
-                        disabled: busy || loading || !selected,
-                      },
-                      t.insert,
-                    ),
-                    React.createElement(
-                      Button,
-                      {
-                        size: "sm",
-                        variant: "primary",
-                        onClick: () => void sendCommand(item, "run"),
-                        disabled: busy || loading || !selected,
-                      },
-                      t.run,
-                    ),
-                  ),
+                  item.description ? h("p", { className: "qc__command-description" }, item.description) : null,
+                ),
+                h(
+                  "div",
+                  { className: "qc__icon-actions" },
+                  h(IconButton, {
+                    type: "button", label: t.edit, variant: "ghost", size: "sm",
+                    "aria-label": t.edit, className: "qc__icon-button",
+                    onClick: () => startEditing(item), disabled: busy || storageLocked,
+                  }, icon(["M14 5l5 5M4 20l4-1 12-12a2.1 2.1 0 0 0-5-5L3 14l-1 6z"])),
+                  h(IconButton, {
+                    type: "button", label: t.remove, variant: "ghost", size: "sm", danger: true,
+                    "aria-label": t.remove, className: "qc__icon-button qc__icon-button--danger",
+                    onClick: () => void removeCommand(item), disabled: busy || storageLocked,
+                  }, icon(["M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"])),
                 ),
               ),
-            ),
-    formOpen
-      ? React.createElement(
-          "form",
-          {
-            className: "qc__editor",
-            onSubmit: (event) => {
-              void saveCommand(event);
-            },
-          },
-          React.createElement(
-            "div",
-            { className: "qc__editor-heading" },
-            React.createElement("span", { className: "qc__section-index" }, "✳"),
-            React.createElement(
-              "span",
-              { className: "qc__section-label" },
-              editingId ? t.edit : t.add,
-            ),
+              h(
+                "div",
+                { className: "qc__command-actions" },
+                h(Button, {
+                  type: "button", size: "sm", variant: "ghost", className: "qc__button",
+                  onClick: () => void sendCommand(item, "insert"), disabled: busy || loading || !selected,
+                }, t.insert),
+                h(Button, {
+                  type: "button", size: "sm", variant: "secondary", className: "qc__button qc__button--outlined",
+                  onClick: () => void sendCommand(item, "run"), disabled: busy || loading || !selected,
+                }, t.run),
+              ),
+            )),
           ),
-          React.createElement(
-            Field,
-            { label: t.name, htmlFor: "qc-command-name" },
-            React.createElement(Input, {
-              id: "qc-command-name",
-              autoFocus: true,
-              maxLength: MAX_NAME_LENGTH,
-              value: name,
-              onChange: (event) => setName(event.target.value),
-              placeholder: t.namePlaceholder,
-              required: true,
-            }),
+    formOpen ? h(
+      "div",
+      {
+        className: "qc__modal-layer", role: "dialog", "aria-modal": "true",
+        "aria-labelledby": editorHeadingId,
+        onClick: (event) => { if (event.target === event.currentTarget) closeEditor(); },
+        onKeyDown: (event) => { if (event.key === "Escape") closeEditor(); },
+      },
+      h(
+        "form",
+        { className: "qc__editor", onSubmit: (event) => void saveCommand(event) },
+        h(
+          "div", { className: "qc__editor-head" },
+          h("h2", { id: editorHeadingId, className: "qc__section-title" }, editingId ? t.edit : t.add),
+          h(IconButton, {
+            type: "button", label: t.cancel, variant: "ghost", size: "sm", className: "qc__icon-button",
+            "aria-label": t.cancel, onClick: closeEditor,
+          }, "×"),
+        ),
+        h(
+          "div", { className: "qc__field" },
+          h("label", { htmlFor: "qc-command-name" }, t.name),
+          h(Input, {
+            id: "qc-command-name", autoFocus: true, maxLength: MAX_NAME_LENGTH, value: name,
+            onChange: (event) => setName(event.target.value), placeholder: t.namePlaceholder, required: true,
+          }),
+        ),
+        h(
+          "div", { className: "qc__field" },
+          h("label", { htmlFor: "qc-command-scope" }, t.scope),
+          h(
+            "select",
+            { id: "qc-command-scope", className: "qc__select", value: scopeHostId ?? "",
+              onChange: (event) => setScopeHostId(event.target.value || null) },
+            h("option", { value: "" }, t.global),
+            ...(hostChoices.some((host) => host.hostId === scopeHostId) || scopeHostId === null
+              ? []
+              : [h("option", { key: scopeHostId, value: scopeHostId }, hostName(scopeHostId))]),
+            ...hostChoices.map((host) => h("option", { key: host.hostId, value: host.hostId }, host.title)),
           ),
-          React.createElement(
-            Field,
-            { label: t.command, htmlFor: "qc-command-text", hint: t.editorHint },
-            React.createElement(Textarea, {
-              id: "qc-command-text",
-              value: commandText,
-              maxLength: MAX_COMMAND_LENGTH,
-              onChange: (event) => setCommandText(event.target.value),
-              placeholder: t.commandPlaceholder,
-              required: true,
-              rows: 3,
-              spellCheck: false,
-              className: "qc__textarea",
-            }),
+        ),
+        h(
+          "div", { className: "qc__field" },
+          h("label", { htmlFor: "qc-command-text" }, t.command),
+          h(Textarea, {
+            id: "qc-command-text", value: commandText, maxLength: MAX_COMMAND_LENGTH,
+            onChange: (event) => setCommandText(event.target.value),
+            placeholder: t.commandPlaceholder, required: true, rows: 4, spellCheck: false,
+            autoComplete: "off", autoCapitalize: "off",
+          }),
+        ),
+        h(
+          "div", { className: "qc__field" },
+          h("div", { className: "qc__field-heading" },
+            h("label", { htmlFor: "qc-command-description" }, t.description),
+            h("span", { className: "qc__optional" }, t.optional),
           ),
-          React.createElement(
-            Field,
-            { label: t.description, htmlFor: "qc-command-description" },
-            React.createElement(Input, {
-              id: "qc-command-description",
-              maxLength: MAX_DESCRIPTION_LENGTH,
-              value: description,
-              onChange: (event) => setDescription(event.target.value),
-              placeholder: t.descriptionPlaceholder,
-              "aria-describedby": descriptionId,
-            }),
-          ),
-          React.createElement(
-            "span",
-            { id: descriptionId, className: "qc__sr-only" },
-            t.description,
-          ),
-          formError
-            ? React.createElement("p", { className: "qc__alert", role: "alert" }, formError)
-            : null,
-          React.createElement(
-            "div",
-            { className: "qc__form-actions" },
-            React.createElement(
-              Button,
-              {
-                type: "button",
-                size: "sm",
-                variant: "ghost",
-                onClick: () => {
-                  closeEditor();
-                  setNotice("");
-                },
-                disabled: busy,
-              },
-              t.cancel,
-            ),
-            React.createElement(
-              Button,
-              { type: "submit", size: "sm", variant: "primary", disabled: busy || storageLocked },
-              busy ? "…" : t.save,
-            ),
-          ),
-        )
-      : null,
-    commands.length === 0 && !loading && !formOpen
-      ? React.createElement(
-          "button",
-          {
-            type: "button",
-            className: "qc__empty-add",
-            onClick: () => startEditing(),
-            disabled: storageLocked,
-          },
-          `+ ${t.add}`,
-        )
-      : null,
-    notice
-      ? React.createElement(
+          h(Input, {
+            id: "qc-command-description", maxLength: MAX_DESCRIPTION_LENGTH, value: description,
+            onChange: (event) => setDescription(event.target.value), placeholder: t.descriptionPlaceholder,
+          }),
+        ),
+        formError ? h("p", { className: "qc__alert", role: "alert" }, formError) : null,
+        h(
           "div",
-          { className: "qc__notice", role: "status" },
-          React.createElement("span", { "aria-hidden": true }, "✓"),
-          notice,
-        )
-      : null,
-    React.createElement(
-      "footer",
-      { className: "qc__footer" },
-      React.createElement("span", null, "QUICK COMMANDS"),
-      React.createElement("span", null, "LOCAL · PERSISTENT"),
-    ),
+          { className: "qc__form-actions" },
+          h(Button, {
+            type: "button", size: "sm", variant: "ghost", className: "qc__button", disabled: busy,
+            onClick: closeEditor,
+          }, t.cancel),
+          h(Button, {
+            type: "submit", size: "sm", variant: "primary", className: "qc__button qc__button--primary",
+            disabled: busy || storageLocked,
+          }, busy ? t.saving : t.save),
+        ),
+      ),
+    ) : null,
+    notice ? h("p", { className: "qc__notice", role: "status" }, notice) : null,
   );
 }

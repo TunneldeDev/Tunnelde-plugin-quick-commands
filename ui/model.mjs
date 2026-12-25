@@ -4,7 +4,8 @@ export const MAX_NAME_LENGTH = 120;
 export const MAX_COMMAND_LENGTH = 8000;
 export const MAX_DESCRIPTION_LENGTH = 1000;
 const MAX_STORAGE_BYTES = 224 * 1024;
-const COMMAND_FIELDS = new Set(["id", "name", "command", "description"]);
+const LEGACY_COMMAND_FIELDS = new Set(["id", "name", "command", "description"]);
+const COMMAND_FIELDS = new Set([...LEGACY_COMMAND_FIELDS, "hostId"]);
 
 export function isCommandList(value) {
   if (!Array.isArray(value) || value.length > MAX_COMMANDS) return false;
@@ -13,7 +14,8 @@ export function isCommandList(value) {
   for (const item of value) {
     if (item === null || typeof item !== "object") return false;
     const fields = Object.keys(item);
-    if (fields.length !== COMMAND_FIELDS.size || fields.some((key) => !COMMAND_FIELDS.has(key))) {
+    const legacy = fields.length === LEGACY_COMMAND_FIELDS.size && fields.every((key) => LEGACY_COMMAND_FIELDS.has(key));
+    if (!legacy && (fields.length !== COMMAND_FIELDS.size || fields.some((key) => !COMMAND_FIELDS.has(key)))) {
       return false;
     }
     if (
@@ -31,11 +33,12 @@ export function isCommandList(value) {
       item.command.includes("\0") ||
       typeof item.description !== "string" ||
       item.description.length > MAX_DESCRIPTION_LENGTH ||
-      item.description.includes("\0")
+      item.description.includes("\0") ||
+      (!legacy && item.hostId !== null && (typeof item.hostId !== "string" || !item.hostId || item.hostId.length > 128 || item.hostId.includes("\0")))
     ) {
       return false;
     }
-    const name = item.name.toLocaleLowerCase();
+    const name = `${legacy ? "" : item.hostId ?? ""}\0${item.name.toLocaleLowerCase()}`;
     if (ids.has(item.id) || names.has(name)) return false;
     ids.add(item.id);
     names.add(name);
@@ -44,6 +47,11 @@ export function isCommandList(value) {
     .encode(JSON.stringify({ [STORAGE_KEY]: value }))
     .byteLength;
   return bytes <= MAX_STORAGE_BYTES;
+}
+
+export function migrateCommandList(value) {
+  if (!isCommandList(value)) return null;
+  return value.map((item) => ({ ...item, hostId: Object.hasOwn(item, "hostId") ? item.hostId : null }));
 }
 
 export function uniqueId() {
@@ -107,6 +115,7 @@ export function terminalTargets(workspace, sessions) {
     const terminal = {
       id: session.id,
       tabId: tab.id,
+      hostId: session.hostId,
       title: session.title,
       address: session.address,
       isActive,
