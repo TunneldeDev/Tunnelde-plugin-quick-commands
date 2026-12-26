@@ -1,5 +1,7 @@
 import { createQuickCommands } from "./QuickCommands.mjs";
 import {
+  FOLLOW_ACTIVE_KEY,
+  followedTarget,
   isCommandList,
   migrateCommandList,
   normalizeTerminalTabId,
@@ -62,6 +64,8 @@ export async function initializeFloatingPresentation(context) {
 }
 
 export {
+  FOLLOW_ACTIVE_KEY,
+  followedTarget,
   isCommandList,
   migrateCommandList,
   normalizeTerminalTabId,

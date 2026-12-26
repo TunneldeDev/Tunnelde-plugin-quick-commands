@@ -1,10 +1,12 @@
 import { languageCode, translations } from "./translations.mjs";
 import {
+  FOLLOW_ACTIVE_KEY,
   MAX_COMMANDS,
   MAX_COMMAND_LENGTH,
   MAX_DESCRIPTION_LENGTH,
   MAX_NAME_LENGTH,
   STORAGE_KEY,
+  followedTarget,
   isCommandList,
   migrateCommandList,
   readTargetSnapshot,
@@ -17,7 +19,8 @@ function sameTerminals(left, right) {
   return left.length === right.length && left.every((item, index) => {
     const next = right[index];
     return item.id === next.id && item.tabId === next.tabId && item.hostId === next.hostId &&
-      item.title === next.title && item.address === next.address && item.isActive === next.isActive;
+      item.title === next.title && item.address === next.address && item.isActive === next.isActive &&
+      item.isCurrent === next.isCurrent;
   });
 }
 
@@ -46,10 +49,20 @@ export function createQuickCommands(context) {
     const [formError, setFormError] = React.useState("");
     const [notice, setNotice] = React.useState("");
     const [busy, setBusy] = React.useState(false);
+    const [followActive, setFollowActive] = React.useState(false);
+    const [settingsError, setSettingsError] = React.useState("");
     const request = React.useRef(0);
     const selectionEstablished = React.useRef(false);
     const sending = React.useRef(false);
     const targetSnapshotLoaded = React.useRef(false);
+    const followActiveRef = React.useRef(false);
+    const followSave = React.useRef(0);
+    const terminalsRef = React.useRef([]);
+    const refreshRef = React.useRef(null);
+
+    React.useEffect(() => {
+      terminalsRef.current = terminals;
+    }, [terminals]);
 
     React.useEffect(() => {
       let current = true;
@@ -82,6 +95,34 @@ export function createQuickCommands(context) {
       };
     }, []);
 
+    React.useEffect(() => {
+      let current = true;
+      context.resources
+        .run(
+          (signal) =>
+            context.api.call(
+              "storage.get",
+              { key: FOLLOW_ACTIVE_KEY },
+              { signal, timeoutMs: 10000 },
+            ),
+          { signal: context.signal, timeoutMs: 12000 },
+        )
+        .then((saved) => {
+          if (!current || saved !== true || followSave.current !== 0) return;
+          followActiveRef.current = true;
+          setFollowActive(true);
+          selectionEstablished.current = true;
+          const active = followedTarget(terminalsRef.current);
+          if (active) setSelectedId(active.id);
+        })
+        .catch(() => {
+          // Keep following off when the saved preference cannot be read.
+        });
+      return () => {
+        current = false;
+      };
+    }, []);
+
     const refreshTargets = React.useCallback(async (signal) => {
       if (sending.current || signal.aborted || context.signal.aborted) return;
       const operation = ++request.current;
@@ -98,11 +139,12 @@ export function createQuickCommands(context) {
         targetSnapshotLoaded.current = true;
         setTerminals((current) => sameTerminals(current, next) ? current : next);
         setTargetLoadError("");
-        const initialActive = !selectionEstablished.current
-          ? next.find((item) => item.isActive)
-          : null;
-        if (initialActive) selectionEstablished.current = true;
+        const follow = followActiveRef.current;
+        const followed = follow ? followedTarget(next) : null;
+        const initialActive = !follow && !selectionEstablished.current ? followedTarget(next) : null;
+        if (followed || initialActive) selectionEstablished.current = true;
         setSelectedId((current) => {
+          if (followed) return followed.id;
           if (next.some((item) => item.id === current)) return current;
           return initialActive?.id ?? "";
         });
@@ -140,11 +182,13 @@ export function createQuickCommands(context) {
       };
       const stop = () => {
         controller.abort();
+        if (refreshRef.current === refresh) refreshRef.current = null;
         globalThis.clearInterval(interval);
         globalThis.window?.removeEventListener("focus", refresh);
         globalThis.document?.removeEventListener("visibilitychange", onVisible);
       };
       if (context.signal.aborted) return;
+      refreshRef.current = refresh;
       context.signal.addEventListener("abort", stop, { once: true });
       interval = globalThis.setInterval(() => void refresh(), 2000);
       globalThis.window?.addEventListener("focus", refresh);
@@ -160,6 +204,37 @@ export function createQuickCommands(context) {
       selectionEstablished.current = true;
       setSelectedId(id);
       setTargetError("");
+    }
+
+    async function changeFollowActive(next) {
+      if (busy || followActiveRef.current === next) return;
+      const operation = ++followSave.current;
+      followActiveRef.current = next;
+      setFollowActive(next);
+      setTargetError("");
+      setSettingsError("");
+      selectionEstablished.current = true;
+      if (next) {
+        const active = followedTarget(terminalsRef.current);
+        if (active) setSelectedId(active.id);
+        void refreshRef.current?.();
+      }
+      try {
+        await context.resources.run(
+          (signal) =>
+            context.api.call(
+              "storage.set",
+              { key: FOLLOW_ACTIVE_KEY, value: next },
+              { signal, timeoutMs: 10000 },
+            ),
+          { signal: context.signal, timeoutMs: 12000 },
+        );
+      } catch (error) {
+        if (operation !== followSave.current) return;
+        followActiveRef.current = !next;
+        setFollowActive(!next);
+        setSettingsError(error instanceof Error ? error.message : t.settingSaveFailed);
+      }
     }
 
     async function persist(next, message) {
@@ -298,6 +373,15 @@ export function createQuickCommands(context) {
             timeoutMs: 12000,
           },
         );
+        const follow = followActiveRef.current;
+        const followed = follow ? followedTarget(latest) : null;
+        if (followed && (followed.id !== selected.id || followed.tabId !== selected.tabId)) {
+          setTerminals(latest);
+          selectionEstablished.current = true;
+          setSelectedId(followed.id);
+          setTargetError(t.followChanged);
+          return;
+        }
         const currentTarget = latest.find((terminal) => terminal.id === selected.id);
         if (!currentTarget || currentTarget.tabId !== selected.tabId) {
           setTerminals(latest);
@@ -348,8 +432,11 @@ export function createQuickCommands(context) {
       formError,
       notice,
       busy,
+      followActive,
+      settingsError,
       setSelectedId: selectTarget,
       setTargetError,
+      setFollowActive: changeFollowActive,
       setQuery,
       setName,
       setCommandText,

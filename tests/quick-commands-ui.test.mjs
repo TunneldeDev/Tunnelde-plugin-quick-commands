@@ -59,7 +59,22 @@ function hostComponents(React) {
   function EmptyState({ title, body }) {
     return React.createElement("div", null, title, body ? React.createElement("p", null, body) : null);
   }
-  return { Button, IconButton, Field, EmptyState, Input: "input", Textarea: "textarea" };
+  function Switch({ checked, onChange, label, className, ...props }) {
+    return React.createElement(
+      "button",
+      {
+        ...props,
+        type: "button",
+        role: "switch",
+        "aria-checked": checked,
+        "aria-label": label,
+        className: ["td-switch", checked && "is-on", className].filter(Boolean).join(" "),
+        onClick: () => onChange(!checked),
+      },
+      React.createElement("span", { className: "td-switch__thumb", "aria-hidden": true }),
+    );
+  }
+  return { Button, IconButton, Field, EmptyState, Input: "input", Textarea: "textarea", Switch };
 }
 
 async function mountPlugin(storage, onCall = () => {}, initialWorkspace = workspace()) {
@@ -101,9 +116,13 @@ async function mountPlugin(storage, onCall = () => {}, initialWorkspace = worksp
       async call(method, params) {
         calls.push({ method, params });
         await onCall(method, params, { setWorkspace: (next) => (currentWorkspace = next) });
-        if (method === "storage.get") return storage.value;
+        if (method === "storage.get") {
+          if (params.key === "commands.v1") return storage.value;
+          return storage.settings?.get(params.key) ?? null;
+        }
         if (method === "storage.set") {
-          storage.value = params.value;
+          if (params.key === "commands.v1") storage.value = params.value;
+          else (storage.settings ??= new Map()).set(params.key, params.value);
           return null;
         }
         if (method === "workspace.snapshot") return currentWorkspace;
@@ -168,6 +187,17 @@ async function mountPlugin(storage, onCall = () => {}, initialWorkspace = worksp
       await act(async () => {
         target.dispatchEvent(new window.Event("change", { bubbles: true }));
       });
+    },
+    async toggleFollow() {
+      const control = container.querySelector("[role=switch]");
+      assert.ok(control, "Expected the follow active session switch");
+      await act(async () => {
+        control.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      });
+    },
+    followSwitch() {
+      return container.querySelector("[role=switch]");
     },
     async cleanup() {
       await act(async () => root.unmount());
@@ -295,6 +325,111 @@ test("refreshes on focus while preserving choices and never retargets a closed t
     await mounted.focus();
     assert.equal(mounted.container.querySelectorAll("select option").length, 1);
     assert.equal(mounted.container.querySelector("select").value, "");
+  } finally {
+    await mounted.cleanup();
+  }
+});
+
+test("follows the active session when enabled and remembers the preference", async () => {
+  const storage = { value: [] };
+  let mounted = await mountPlugin(storage);
+  try {
+    const { container } = mounted;
+    assert.equal(mounted.followSwitch().getAttribute("aria-checked"), "false");
+    assert.equal(mounted.followSwitch().getAttribute("aria-label"), "Follow active session");
+    assert.equal(container.querySelector("select").value, "ssh-b", "the active terminal is selected initially");
+    assert.equal(container.querySelector("select").disabled, false);
+
+    await mounted.chooseTarget("ssh-a");
+    await mounted.focus();
+    assert.equal(container.querySelector("select").value, "ssh-a", "manual selection is preserved while follow is off");
+
+    const snapshots = mounted.calls.filter((call) => call.method === "workspace.snapshot").length;
+    await mounted.toggleFollow();
+    assert.equal(mounted.followSwitch().getAttribute("aria-checked"), "true");
+    assert.ok(
+      mounted.calls.filter((call) => call.method === "workspace.snapshot").length > snapshots,
+      "enabling follow refreshes the active session immediately",
+    );
+    assert.equal(container.querySelector("select").value, "ssh-b", "enabling follow selects the active terminal");
+    assert.equal(container.querySelector("select").disabled, true, "manual choice is locked while following");
+    assert.equal(storage.settings.get("target.follow-active.v1"), true);
+
+    mounted.setWorkspace(workspace(["ssh-a", "ssh-b"], "ssh-a"));
+    await mounted.focus();
+    assert.equal(container.querySelector("select").value, "ssh-a", "follows a newly active session");
+
+    const editing = workspace(["ssh-a", "ssh-b"], "ssh-a");
+    editing.tabs.push({ id: "editor:notes", kind: "editor", title: "Notes", hostId: null, pinned: false });
+    editing.panes[0].tabIds.push("editor:notes");
+    editing.panes[0].activeId = "editor:notes";
+    editing.activeId = "editor:notes";
+    mounted.setWorkspace(editing);
+    await mounted.focus();
+    assert.equal(
+      container.querySelector("select").value,
+      "ssh-a",
+      "keeps the last followed terminal while no SSH terminal is active",
+    );
+
+    mounted.setWorkspace(workspace(["ssh-a", "ssh-b"], "ssh-b"));
+    await mounted.focus();
+    assert.equal(container.querySelector("select").value, "ssh-b");
+
+    await mounted.cleanup();
+    mounted = null;
+    mounted = await mountPlugin(storage, undefined, workspace(["ssh-a", "ssh-b"], "ssh-a"));
+    assert.equal(mounted.followSwitch().getAttribute("aria-checked"), "true", "the preference is restored");
+    assert.equal(mounted.container.querySelector("select").value, "ssh-a");
+    assert.equal(mounted.container.querySelector("select").disabled, true);
+
+    await mounted.toggleFollow();
+    assert.equal(mounted.followSwitch().getAttribute("aria-checked"), "false");
+    assert.equal(mounted.container.querySelector("select").disabled, false);
+    assert.equal(storage.settings.get("target.follow-active.v1"), false);
+    await mounted.chooseTarget("ssh-b");
+    mounted.setWorkspace(workspace(["ssh-a", "ssh-b"], "ssh-a"));
+    await mounted.focus();
+    assert.equal(mounted.container.querySelector("select").value, "ssh-b", "turning follow off keeps the chosen target");
+  } finally {
+    await mounted?.cleanup();
+  }
+});
+
+test("cancels a send when the active session changes before sending while following", async () => {
+  const storage = {
+    value: [{ id: "disk", name: "Check disk", command: "df -h", description: "", hostId: null }],
+    settings: new Map([["target.follow-active.v1", true]]),
+  };
+  const mounted = await mountPlugin(storage);
+  try {
+    assert.equal(mounted.container.querySelector("select").value, "ssh-b");
+    mounted.setWorkspace(workspace(["ssh-a", "ssh-b"], "ssh-a"));
+    await mounted.click("Run");
+    assert.equal(mounted.calls.some((call) => call.method === "terminal.write"), false);
+    assert.equal(mounted.container.querySelector("select").value, "ssh-a");
+    assert.match(mounted.container.textContent, /active session changed before sending/i);
+
+    await mounted.click("Run");
+    const writes = mounted.calls.filter((call) => call.method === "terminal.write");
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].params, { sessionId: "ssh-a", data: "df -h\r" });
+  } finally {
+    await mounted.cleanup();
+  }
+});
+
+test("reverts the follow switch and reports an error when the preference cannot be saved", async () => {
+  const mounted = await mountPlugin({ value: [] }, async (method, params) => {
+    if (method === "storage.set" && params.key === "target.follow-active.v1") {
+      throw new Error("Storage is read-only");
+    }
+  });
+  try {
+    await mounted.toggleFollow();
+    assert.equal(mounted.followSwitch().getAttribute("aria-checked"), "false");
+    assert.match(mounted.container.textContent, /Storage is read-only/);
+    assert.equal(mounted.container.querySelector("select").disabled, false);
   } finally {
     await mounted.cleanup();
   }

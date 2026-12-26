@@ -1,4 +1,5 @@
 export const STORAGE_KEY = "commands.v1";
+export const FOLLOW_ACTIVE_KEY = "target.follow-active.v1";
 export const MAX_COMMANDS = 128;
 export const MAX_NAME_LENGTH = 120;
 export const MAX_COMMAND_LENGTH = 8000;
@@ -107,9 +108,11 @@ export function terminalTargets(workspace, sessions) {
     const session = sessionId ? connected.get(sessionId) : null;
     if (!session) continue;
     const isActive = tab.id === activeId || activeIds.has(tab.id);
+    const isCurrent = tab.id === activeId;
     const existing = bySession.get(session.id);
     if (existing) {
       existing.isActive ||= isActive;
+      existing.isCurrent ||= isCurrent;
       continue;
     }
     const terminal = {
@@ -119,11 +122,26 @@ export function terminalTargets(workspace, sessions) {
       title: session.title,
       address: session.address,
       isActive,
+      isCurrent,
     };
     bySession.set(session.id, terminal);
     terminals.push(terminal);
   }
-  return terminals.sort((left, right) => Number(right.isActive) - Number(left.isActive));
+  return terminals.sort(
+    (left, right) =>
+      Number(right.isCurrent) - Number(left.isCurrent) ||
+      Number(right.isActive) - Number(left.isActive),
+  );
+}
+
+/** The terminal follow mode targets: the focused pane's active SSH terminal,
+ * falling back to another pane's active terminal when the focused tab is not one. */
+export function followedTarget(terminals) {
+  return (
+    terminals.find((terminal) => terminal.isCurrent) ??
+    terminals.find((terminal) => terminal.isActive) ??
+    null
+  );
 }
 
 export async function readTargetSnapshot(api, signal) {

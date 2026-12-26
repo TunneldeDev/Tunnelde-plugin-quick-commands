@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { URL } from "node:url";
 import {
+  FOLLOW_ACTIVE_KEY,
+  followedTarget,
   isCommandList,
   initializeFloatingPresentation,
   migrateCommandList,
@@ -115,6 +117,7 @@ test("lists only live SSH terminals and orders active targets first", () => {
         title: "Second",
         address: "second.example.test",
         isActive: true,
+        isCurrent: false,
       },
       {
         id: "first",
@@ -123,6 +126,7 @@ test("lists only live SSH terminals and orders active targets first", () => {
         title: "First",
         address: "first.example.test",
         isActive: false,
+        isCurrent: false,
       },
     ],
   );
@@ -140,6 +144,61 @@ test("uses the global active tab when panes do not identify it", () => {
   const targets = terminalTargets(workspace, [session("first"), session("second")]);
   assert.equal(targets.find((item) => item.id === "second")?.isActive, true);
   assert.equal(targets.find((item) => item.id === "first")?.isActive, false);
+});
+
+test("follows the focused pane's active terminal when several panes have active terminals", () => {
+  const workspace = {
+    tabs: [
+      { id: "terminal:first", kind: "terminal" },
+      { id: "terminal:second", kind: "terminal" },
+    ],
+    panes: [
+      { id: "pane-1", tabIds: ["terminal:first"], activeId: "terminal:first" },
+      { id: "pane-2", tabIds: ["terminal:second"], activeId: "terminal:second" },
+    ],
+    activeId: "terminal:second",
+    activePaneId: "pane-2",
+    layout: { kind: "pane", paneId: "pane-2" },
+  };
+  const targets = terminalTargets(workspace, [session("first"), session("second")]);
+  assert.deepEqual(
+    targets.map(({ id, isActive, isCurrent }) => ({ id, isActive, isCurrent })),
+    [
+      { id: "second", isActive: true, isCurrent: true },
+      { id: "first", isActive: true, isCurrent: false },
+    ],
+  );
+  assert.equal(followedTarget(targets)?.id, "second");
+
+  const unfocusedTerminal = {
+    ...workspace,
+    tabs: [...workspace.tabs, { id: "editor:notes", kind: "editor" }],
+    panes: [
+      workspace.panes[0],
+      { id: "pane-2", tabIds: ["terminal:second", "editor:notes"], activeId: "editor:notes" },
+    ],
+    activeId: "editor:notes",
+  };
+  const fallback = terminalTargets(unfocusedTerminal, [session("first"), session("second")]);
+  assert.equal(fallback.some((item) => item.isCurrent), false);
+  assert.equal(followedTarget(fallback)?.id, "first", "another pane's active terminal remains the target");
+});
+
+test("finds no followed target when no SSH terminal is active", () => {
+  assert.equal(followedTarget([]), null);
+  const workspace = {
+    tabs: [
+      { id: "terminal:first", kind: "terminal" },
+      { id: "editor:notes", kind: "editor" },
+    ],
+    panes: [{ id: "pane-1", tabIds: ["terminal:first", "editor:notes"], activeId: "editor:notes" }],
+    activeId: "editor:notes",
+  };
+  const targets = terminalTargets(workspace, [session("first")]);
+  assert.equal(targets[0]?.isActive, false);
+  assert.equal(targets[0]?.isCurrent, false);
+  assert.equal(followedTarget(targets), null);
+  assert.equal(FOLLOW_ACTIVE_KEY, "target.follow-active.v1");
 });
 
 test("rejects malformed host result shapes", () => {

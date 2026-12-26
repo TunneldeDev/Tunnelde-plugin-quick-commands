@@ -10,11 +10,12 @@ export function renderQuickCommands(props) {
     React, components, t, commands, loading, storageLocked, storageError,
     terminals, targetsLoading, targetError, selectedId, query, editingId,
     formOpen, name, commandText, description, scopeHostId, formError, notice, busy,
+    followActive, settingsError, setFollowActive,
     setSelectedId, setTargetError, setQuery, setName, setCommandText,
     setDescription, setScopeHostId, setNotice, hostChoices, startEditing,
     closeEditor, saveCommand, removeCommand, sendCommand,
   } = props;
-  const { Button, IconButton, Input, Textarea } = components;
+  const { Button, IconButton, Input, Switch, Textarea } = components;
   const h = React.createElement;
   const selected = terminals.find((item) => item.id === selectedId);
   const hostName = (id) => hostChoices.find((host) => host.hostId === id)?.title ?? t.disconnectedHost;
@@ -23,6 +24,7 @@ export function renderQuickCommands(props) {
     [item.name, item.description].join(" ").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
   const inputId = React.useId();
+  const followId = React.useId();
   const searchId = React.useId();
   const editorHeadingId = React.useId();
   const icon = (paths) => h(
@@ -43,7 +45,7 @@ export function renderQuickCommands(props) {
         "select",
         {
           id: inputId, className: "qc__select", value: selectedId,
-          disabled: busy || terminals.length === 0,
+          disabled: busy || terminals.length === 0 || followActive,
           "aria-busy": targetsLoading,
           onChange: (event) => {
             setSelectedId(event.target.value);
@@ -57,6 +59,17 @@ export function renderQuickCommands(props) {
           [terminal.title, terminal.address, ...(terminal.isActive ? [t.active] : [])].join(" · "),
         )),
       ),
+      h(
+        "div",
+        { className: "qc__follow" },
+        h("label", { className: "qc__follow-label", htmlFor: followId }, t.followActive),
+        h(Switch, {
+          id: followId, className: "qc__switch", checked: followActive,
+          onChange: (checked) => void setFollowActive(checked),
+          label: t.followActive, disabled: busy,
+        }),
+      ),
+      settingsError ? h("p", { className: "qc__alert", role: "alert" }, settingsError) : null,
       !targetsLoading && !terminals.length && !targetError
         ? h("p", { className: "qc__hint", role: "status" }, t.unavailable)
         : null,
